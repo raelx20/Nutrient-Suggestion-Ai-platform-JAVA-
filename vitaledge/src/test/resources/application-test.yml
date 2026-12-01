@@ -1,0 +1,67 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:testdb;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      # D-18: the test suite now runs the *real* migrations and validates the entity
+      # model against them, so H2 can no longer drift away from the Postgres schema.
+      ddl-auto: validate
+    database-platform: com.vitaledge.TestH2Dialect
+    open-in-view: false
+    properties:
+      hibernate:
+        # D-49: store all timestamps in UTC so LocalDateTime/OffsetDateTime values
+        # are interpreted consistently between the app and the timestamptz columns.
+        jdbc:
+          time_zone: UTC
+        type:
+          # D-18: H2's native jsonb double-encodes through ResultSet.getString; this
+          # test-only mapper unwraps the quoted value before Jackson parses it.
+          # Production keeps Hibernate's default (real jsonb on PostgreSQL).
+          json_format_mapper: com.vitaledge.config.H2JsonFormatMapper
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    placeholders:
+      # V4 (D-17) on H2: no partial unique indexes (probe-verified) -> this
+      # placeholder expands to a comment, which Flyway skips as an empty statement.
+      # The one-open-conversation invariant is app-enforced in the test profile.
+      unique_one_open_conversation: "-- H2 has no partial unique indexes; one-open-conversation is app-enforced here"
+      # V4 (D-17) on H2: V1's inline REFERENCES auto-names to CONSTRAINT_21DB -
+      # deterministic from H2's internal object counter, verified identical across
+      # fresh databases running the full V1..V3 sequence (ProbeH2g, 2026-10-25).
+      drop_assessment_questionnaire_fk: "ALTER TABLE assessment_sessions DROP CONSTRAINT IF EXISTS CONSTRAINT_21DB;"
+      # V6 (D-37) on H2: same auto-naming scheme, value from the same probe run
+      # (RECOMMENDATIONS.PRODUCT_ID -> CONSTRAINT_D5EF5).
+      drop_reco_product_fk: "ALTER TABLE recommendations DROP CONSTRAINT IF EXISTS CONSTRAINT_D5EF5;"
+    # Seed data comes from V2/V3 — the exact same seed production gets (D-36); the
+    # H2-only timestamptz/jsonb type shims are registered by H2FlywayTestConfig.
+  autoconfigure:
+    exclude:
+      # Spring Boot 4 moved the Redis auto-configuration; the pre-4 class name
+      # (org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration)
+      # no longer exists and the exclusion was silently ignored.
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+
+vitaledge:
+  security:
+    secret-key: ${VITALEDGE_TEST_SECRET:test-secret-key-for-vitaledge-tests-only-0123456789ab}
+  cache:
+    products-ttl-seconds: 0
+    product-detail-ttl-seconds: 0
+  rate-limit:
+    trusted-proxy-count: 0
+    global-requests-per-minute: 100000
+    registration-per-ip-per-hour: 100000
+    login-per-ip-per-hour: 100000
+    login-per-email-per-hour: 100000
+    assessment-create-per-hour: 100000
+    assessment-answer-per-hour: 100000
+    assessment-complete-per-hour: 100000
+    # D-21: many tests verify emails from the same mocked IP - keep the limit
+    # effectively off here so the token-guessing guard doesn't flake the suite.
+    verify-email-per-ip-per-hour: 100000
+    chat-per-user-per-hour: 100000

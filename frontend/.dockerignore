@@ -1,0 +1,12 @@
+# Frontend build-context exclusions.
+node_modules
+.next
+out
+coverage
+.env
+.env.*
+*.log
+*.tsbuildinfo
+next-env.d.ts
+Dockerfile
+.dockerignore

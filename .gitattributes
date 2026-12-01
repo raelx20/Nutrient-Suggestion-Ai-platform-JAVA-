@@ -1,0 +1,22 @@
+# Normalize every text file to LF in the repository and in working trees.
+# (This project is built on Linux; CRLF crept in during a Windows era and
+# mixed endings broke diffs on 10+ Java files.)
+* text=auto eol=lf
+
+# Windows batch scripts must keep CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Explicitly treat common binaries as binary (no EOL / diff munging).
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.jar binary
+*.zip binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary
+*.pdf binary

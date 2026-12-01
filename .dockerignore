@@ -1,0 +1,22 @@
+# Build-context exclusions for the backend image (see Dockerfile).
+# Keeps secrets, VCS metadata, local build output and the frontend out of the image context.
+.git
+.github
+.vscode
+.env
+.env.*
+**/.env
+**/.env.*
+frontend
+docs
+tools
+README.md
+REQUIREMENTS.md
+SECURITY.md
+**/node_modules
+**/target
+**/.next
+**/out
+**/coverage
+**/*.log
+**/*.class

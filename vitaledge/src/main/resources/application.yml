@@ -1,0 +1,162 @@
+spring:
+  application:
+    name: vitaledge-api
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/vitaledge}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres_password}
+    hikari:
+      # P2: pool size confirmed by measurement. Pool 10/15/20 fail at 500 RPS
+      # burst (k6 maxes VUs, dropped iterations, slow p95). Pool 25 passes both
+      # 100 RPS sustained and 500 RPS burst with 0% errors. 25/100 max_connections
+      # per instance = 25%, 50% for 2 instances — well within budget (Rule 8:
+      # size change backed by measurement).
+      maximum-pool-size: 25
+      minimum-idle: 5
+      connection-timeout: 5000
+      validation-timeout: 3000
+      idle-timeout: 300000
+      max-lifetime: 1800000
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+        format_sql: false
+  mvc:
+    servlet:
+      # P3: shallow ETag support for conditional GET on safe reads. Combined with
+      # Cache-Control (public, max-age) on product/health endpoints, clients can
+      # revalidate with If-None-Match instead of re-fetching.
+      shallow-etag: true
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    placeholders:
+      # V4 (D-17) - PostgreSQL-only partial unique index; H2 (test suite) gets a
+      # comment-only no-op because it has no partial indexes (probe-verified).
+      unique_one_open_conversation: >-
+        CREATE UNIQUE INDEX ux_conversations_one_open ON conversations (user_id)
+        WHERE status IN ('active', 'awaiting_assessment');
+      # V4 (D-17) - V1 created this FK inline; PostgreSQL auto-names it
+      # deterministically (confirmed on the live volume 2026-10-25).
+      drop_assessment_questionnaire_fk: >-
+        ALTER TABLE assessment_sessions DROP CONSTRAINT IF EXISTS
+        assessment_sessions_questionnaire_id_fkey;
+      # V6 (D-37) - recommendations.product_id was ON DELETE CASCADE in V1; drop it
+      # (PG auto-name, confirmed on the live volume) and re-add as RESTRICT.
+      drop_reco_product_fk: >-
+        ALTER TABLE recommendations DROP CONSTRAINT IF EXISTS
+        recommendations_product_id_fkey;
+  data:
+    redis:
+      url: ${REDIS_URL:redis://localhost:6379/0}
+      timeout: 2s
+  mail:
+    # D-21: SMTP transport for email verification. Dev sink is mailpit (compose).
+    host: ${SMTP_HOST:localhost}
+    port: ${SMTP_PORT:1025}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: ${SMTP_AUTH:false}
+          starttls:
+            enable: ${SMTP_STARTTLS:false}
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  port: 8080
+  servlet:
+    context-path: /
+  # C5: request-size limits — reject oversized request bodies (e.g. bloated JSON
+  # payloads) before they reach application code.
+  tomcat:
+    max-post-size: 2MB
+    # Low-end devices: Tomcat's default 200 worker threads each reserve a ~1 MB
+    # stack (worst case ~200 MB virtual memory plus per-thread locals). The
+    # measured throughput target (100 RPS sustained) needs far fewer concurrent
+    # workers; 100 still covers a 500 RPS burst given sub-20 ms handler times.
+    threads:
+      max: ${TOMCAT_THREADS_MAX:100}
+  # P3: response compression. gzip (Tomcat built-in) with a minimum-size threshold to
+  # avoid compressing tiny responses where compression overhead exceeds savings.
+  # brotli at the proxy (if one exists in production) is handled by the CDN/load
+  # balancer, not the app. Content-type allowlist excludes binary types that are
+  # already compressed (images, pdf).
+  compression:
+    enabled: true
+    min-response-size: 1024
+    mime-types: application/json,application/xml,text/html,text/xml,text/plain,text/css,text/javascript,application/javascript
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  metrics:
+    tags:
+      application: vitaledge-api
+
+vitaledge:
+  security:
+    secret-key: ${SECRET_KEY:}
+    algorithm: ${JWT_ALGORITHM:HS256}
+    access-token-expire-minutes: ${ACCESS_TOKEN_EXPIRE_MINUTES:15}
+    refresh-token-expire-days: ${REFRESH_TOKEN_EXPIRE_DAYS:7}
+    email-verification-expire-hours: ${EMAIL_VERIFICATION_EXPIRE_HOURS:24}
+    # D-40: refresh token is delivered as an httpOnly cookie (browser path). The body
+    # copy remains for non-browser API clients. COOKIE_SECURE=true in production (HTTPS).
+    cookie-name: ${REFRESH_COOKIE_NAME:vitaledge_rt}
+    cookie-path: ${REFRESH_COOKIE_PATH:/api/v1/auth}
+    cookie-secure: ${COOKIE_SECURE:false}
+    # D-04: both must be set (Compose/production env) for the startup runner to
+    # create/promote the ADMIN account; empty defaults keep credentials out of the repo.
+    bootstrap-admin:
+      email: ${SEED_ADMIN_EMAIL:}
+      password: ${SEED_ADMIN_PASSWORD:}
+      full-name: ${SEED_ADMIN_FULL_NAME:Platform Administrator}
+  cors:
+    allowed-origins: ${CORS_ORIGINS:http://localhost:3000,http://localhost:8080}
+    allow-credentials: true
+  rate-limit:
+    # C5: global rate limit. Default 12000/min = 200 RPS, above the 100 RPS sustained
+    # target with headroom for burst. Per-IP, enforced via Redis sliding window,
+    # fails open (store unavailable does not take down the API).
+    global-requests-per-minute: ${GLOBAL_RATE_LIMIT_PER_MINUTE:12000}
+    registration-per-ip-per-hour: ${REGISTRATION_RATE_LIMIT:2}
+    login-per-ip-per-hour: ${LOGIN_IP_RATE_LIMIT:10}
+    login-per-email-per-hour: ${LOGIN_EMAIL_RATE_LIMIT:5}
+    assessment-create-per-hour: ${ASSESSMENT_CREATE_RATE_LIMIT:5}
+    assessment-answer-per-hour: ${ASSESSMENT_ANSWER_RATE_LIMIT:30}
+    assessment-complete-per-hour: ${ASSESSMENT_COMPLETE_RATE_LIMIT:5}
+    verify-email-per-ip-per-hour: ${VERIFY_EMAIL_RATE_LIMIT:20}
+    chat-per-user-per-hour: ${CHAT_RATE_LIMIT:30}
+    trusted-proxy-count: ${TRUSTED_PROXY_COUNT:0}
+  cache:
+    namespace: ${REDIS_PREFIX:vitaledge}
+    products-ttl-seconds: 300
+    product-detail-ttl-seconds: 600
+  llm:
+    enabled: ${LLM_ENABLED:false}
+    api-key: ${LLM_API_KEY:}
+    base-url: ${LLM_BASE_URL:https://api.openai.com/v1}
+    model: ${LLM_MODEL:gpt-4o-mini}
+    timeout-seconds: ${LLM_TIMEOUT_SECONDS:60}
+  mail:
+    # D-21: sender identity and frontend link base for verification emails.
+    from: "${MAIL_FROM:VitalEdge <no-reply@vitaledge.local>}"
+    verify-base-url: ${VERIFICATION_URL:http://localhost:3000/verify}
+
+logging:
+  level:
+    root: INFO
+    com.vitaledge: INFO

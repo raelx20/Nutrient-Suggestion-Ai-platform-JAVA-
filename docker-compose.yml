@@ -1,0 +1,134 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    # Low-end hosts: cap each service so one runaway container cannot OOM the
+    # machine. PostgreSQL's own tuning stays out of the container budget.
+    mem_limit: ${POSTGRES_MEM_LIMIT:-512m}
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-vitaledge}
+      POSTGRES_USER: ${POSTGRES_USER:-vitaledge}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-vitaledge} -d $${POSTGRES_DB:-vitaledge}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    mem_limit: ${REDIS_MEM_LIMIT:-256m}
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  # D-21: dev SMTP sink. Mailpit accepts mail on 1025 (what the app sends to) and
+  # serves a web inbox on http://localhost:8025 - open it to click verification links.
+  mailpit:
+    image: axllent/mailpit:latest
+    mem_limit: ${MAILPIT_MEM_LIMIT:-128m}
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8025/api/v1/info"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # JVM heap = 75% of this limit (see Dockerfile -XX:MaxRAMPercentage), so the
+    # container cap directly bounds heap, metaspace and thread stacks.
+    mem_limit: ${APP_MEM_LIMIT:-1g}
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-vitaledge}
+      DB_USER: ${POSTGRES_USER:-vitaledge}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set (>= 32 chars)}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-15}
+      REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
+      EMAIL_VERIFICATION_EXPIRE_HOURS: ${EMAIL_VERIFICATION_EXPIRE_HOURS:-24}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      REDIS_PREFIX: ${REDIS_PREFIX:-vitaledge}
+      LLM_ENABLED: ${LLM_ENABLED:-false}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-60}
+      # D-21: SMTP delivery -> mailpit inside the compose network.
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_AUTH: ${SMTP_AUTH:-false}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      MAIL_FROM: ${MAIL_FROM:-VitalEdge <no-reply@vitaledge.local>}
+      VERIFICATION_URL: ${VERIFICATION_URL:-http://localhost:3000/verify}
+      # D-40: refresh-token cookie. Set COOKIE_SECURE=true when serving over HTTPS.
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # D-04: optional admin bootstrap - unset by default (no credentials in the repo).
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      SEED_ADMIN_FULL_NAME: ${SEED_ADMIN_FULL_NAME:-Platform Administrator}
+      # O2: raised rate limit for load testing only; production uses default 60/min
+      GLOBAL_RATE_LIMIT_PER_MINUTE: ${GLOBAL_RATE_LIMIT_PER_MINUTE:-10000}
+    healthcheck:
+      # Cold start can exceed 2 minutes (Flyway + Hibernate schema validation on a
+      # slow host), so the start period and retry budget must cover the worst case.
+      # Uses /health/ready which checks both database and Redis — the container is
+      # only healthy when both dependencies are available.
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 120s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        API_BASE_URL: ${API_BASE_URL:-http://app:8080}
+    mem_limit: ${FRONTEND_MEM_LIMIT:-512m}
+    ports:
+      - "3000:3000"
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

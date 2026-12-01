@@ -1,0 +1,49 @@
+# Build outputs
+target/
+*.class
+*.log
+k6/
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/*.tsbuildinfo
+frontend/next-env.d.ts
+
+# Environment (never commit real secrets; .env.example is a safe template)
+.env
+.env.local
+.env.*.local
+**/.env
+**/.env.local
+**/.env.*.local
+# keep the example template tracked (it contains no real secrets)
+!**.env.example
+
+# Unrelated local tooling (not part of VitalEdge - never publish)
+cloudflare-security-audit-skill/
+
+# Local agent plans & IDE config (kept on disk, never published)
+.mimocode
+.github/modernize/
+.freebuff
+.vscode/
+
+# Android / Gradle build outputs (source + gradle config stay tracked)
+mobile/vitaledge-android/app/build/
+mobile/vitaledge-android/build/
+mobile/vitaledge-android/.gradle/
+mobile/vitaledge-android/local.properties
+
+# Architecture docs & master prompt (kept locally; not published)
+docs/
+Master Prompt Enterprise-Scale Backend with Web and Mobile Clients.md
+
+# build log with local paths
+build_errors.txt
