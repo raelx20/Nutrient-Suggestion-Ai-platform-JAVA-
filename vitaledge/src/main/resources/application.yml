@@ -81,6 +81,9 @@ server:
   # payloads) before they reach application code.
   tomcat:
     max-post-size: 2MB
+    # P4: suppress the Tomcat 'Server' response header so the stack is not
+    # fingerprinted as Apache-Coyote. Empty value omits the header entirely.
+    server-header: ""
     # Low-end devices: Tomcat's default 200 worker threads each reserve a ~1 MB
     # stack (worst case ~200 MB virtual memory plus per-thread locals). The
     # measured throughput target (100 RPS sustained) needs far fewer concurrent
@@ -101,7 +104,12 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,prometheus
+        # P4: production-hardened default. Only health and info are public;
+        # metrics/prometheus are withheld unless explicitly enabled via
+        # MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE in production env.
+        include: health,info
+        # To expose metrics in a controlled deployment, set:
+        #   MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE=health,info,metrics,prometheus
   metrics:
     tags:
       application: vitaledge-api

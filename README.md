@@ -31,7 +31,8 @@ docker compose up -d --build
 | Postgres | `localhost:5432` | `pg_isready` |
 | Redis | `localhost:6379` | `redis-cli ping` |
 
-`GET /actuator/**` requires an authenticated session and is intentionally not used as a container probe.
+`GET /actuator/**` is not exposed in production builds (only `/health/live`
+and `/health/ready` are public, used as container probes).
 
 ## Local development (without Docker)
 
